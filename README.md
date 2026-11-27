@@ -114,6 +114,59 @@ docker compose up -d --build
 
 ---
 
+## Troubleshooting
+
+### Dongle LED stays solid (stops blinking) and WiFi drops after a few days
+
+With Realtek `RTL8821AU` USB dongles running 24/7 in AP mode (especially over VM USB passthrough), the chip firmware or USB bus can occasionally stall due to power saving (`rtw_power_mgnt`, USB autosuspend), USB URB timeouts, or thermal lockup. Because `hostapd` does not always crash when this happens, the container may still appear `Up`.
+
+#### 1. Debug commands (run **before** unplugging the USB dongle)
+
+```bash
+# 1. Check kernel / USB / driver errors (look for status=-110, -71, -32, or USB resets)
+sudo dmesg -T | grep -iE "8821|rtl|usb|xhci|wlx|error|timeout|reset" | tail -n 50
+
+# 2. Check current 8821au driver power-saving parameters
+grep -H . /sys/module/8821au/parameters/rtw_power_mgnt \
+          /sys/module/8821au/parameters/rtw_enusbss \
+          /sys/module/8821au/parameters/rtw_ips_mode \
+          /sys/module/8821au/parameters/rtw_switch_usb_mode 2>/dev/null
+
+# 3. Check USB autosuspend state for TP-Link (2357:011f)
+for d in /sys/bus/usb/devices/*; do
+  if [ -f "$d/idVendor" ] && grep -q "2357" "$d/idVendor"; then
+    echo "Device: $d | control=$(cat $d/power/control) | runtime_status=$(cat $d/power/runtime_status)"
+  fi
+done
+
+# 4. Check container logs and AP interface status
+docker compose logs --tail=80
+docker exec wifi-ap iw dev
+```
+
+#### 2. Recommended host-side fix (disable WiFi Power Saving & USB Autosuspend)
+
+Disable `8821au` driver power management on the Linux host:
+
+```bash
+sudo tee /etc/modprobe.d/8821au.conf <<EOF
+options 8821au rtw_power_mgnt=0 rtw_enusbss=0 rtw_ips_mode=0 rtw_drv_log_level=1
+EOF
+```
+
+Prevent Linux from auto-suspending the USB WiFi dongle (`2357:011f`):
+
+```bash
+sudo tee /etc/udev/rules.d/50-usb-wifi-no-suspend.rules <<EOF
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="2357", ATTR{idProduct}=="011f", TEST=="power/control", ATTR{power/control}="on"
+EOF
+sudo udevadm control --reload-rules
+```
+
+Then reload the `8821au` module (or reboot the host) and restart the container.
+
+---
+
 ## License
 
 This project is licensed under the [Apache License 2.0](LICENSE).
