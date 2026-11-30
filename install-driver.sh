@@ -106,7 +106,39 @@ install_8821au_driver() {
     log_info "✓ Đã cài đặt và nạp thành công module 8821au!"
 }
 
-# 4. Kiểm tra trạng thái thiết bị sau khi cài
+# 4. Cấu hình thông số AP-mode 24/7 cho driver 8821au & tắt USB autosuspend
+configure_ap_driver_options() {
+    log_info "Cấu hình tối ưu driver 8821au cho AP mode 24/7 (tắt Power Save & USB Autosuspend)..."
+
+    local modconf="/etc/modprobe.d/8821au.conf"
+    local opts="options 8821au rtw_led_ctrl=1 rtw_power_mgnt=0 rtw_ips_mode=0 rtw_enusbss=0 rtw_vht_enable=2 rtw_drv_log_level=2"
+
+    if [ -f "$modconf" ] && grep -q '^options 8821au ' "$modconf"; then
+        sed -i "s|^options 8821au .*|$opts|" "$modconf"
+    else
+        cat >> "$modconf" << EOF
+blacklist rtw88_8821au
+$opts
+EOF
+    fi
+
+    cat > /etc/udev/rules.d/50-usb-wifi-no-suspend.rules << 'EOF'
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="2357", ATTR{idProduct}=="011f", TEST=="power/control", ATTR{power/control}="on"
+EOF
+    if command -v udevadm &> /dev/null; then
+        udevadm control --reload-rules || true
+    fi
+
+    # Reload module nếu đang load để áp dụng tham số mới ngay lập tức
+    if lsmod | grep -q '^8821au '; then
+        /usr/sbin/modprobe -r 8821au 2>/dev/null || true
+        sleep 1
+    fi
+    /usr/sbin/modprobe 8821au || true
+    log_info "✓ Đã áp dụng cấu hình AP-mode (rtw_power_mgnt=0, rtw_ips_mode=0, rtw_enusbss=0)"
+}
+
+# 5. Kiểm tra trạng thái thiết bị sau khi cài
 verify_device() {
     echo ""
     log_info "═══════════════════════════════════════════════════════════"
@@ -144,6 +176,7 @@ main() {
     configure_network_manager
     install_dependencies
     install_8821au_driver
+    configure_ap_driver_options
     verify_device
 }
 
