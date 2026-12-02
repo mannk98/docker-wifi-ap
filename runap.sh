@@ -743,16 +743,23 @@ main() {
     while true; do
         sleep 5 &
         wait $!
+        if ! ip link show "$WIFI_IFACE" &> /dev/null; then
+            log_error "Interface $WIFI_IFACE đã bị ngắt kết nối (USB disconnect)!"
+            stop_services
+            exit 1
+        fi
         if [ -f "$HOSTAPD_PID" ]; then
             if ! kill -0 "$(cat "$HOSTAPD_PID")" 2>/dev/null; then
                 log_error "hostapd đã bị dừng bất ngờ!"
-                cleanup
+                stop_services
+                exit 1
             fi
         fi
         if [ -f "$DNSMASQ_PID" ]; then
             if ! kill -0 "$(cat "$DNSMASQ_PID")" 2>/dev/null; then
                 log_error "dnsmasq đã bị dừng bất ngờ!"
-                cleanup
+                stop_services
+                exit 1
             fi
         fi
     done

@@ -111,7 +111,7 @@ configure_ap_driver_options() {
     log_info "Cấu hình tối ưu driver 8821au cho AP mode 24/7 (tắt Power Save & USB Autosuspend)..."
 
     local modconf="/etc/modprobe.d/8821au.conf"
-    local opts="options 8821au rtw_led_ctrl=1 rtw_power_mgnt=0 rtw_ips_mode=0 rtw_enusbss=0 rtw_vht_enable=2 rtw_drv_log_level=2"
+    local opts="options 8821au rtw_led_ctrl=1 rtw_power_mgnt=0 rtw_ips_mode=0 rtw_enusbss=0 rtw_vht_enable=1 rtw_drv_log_level=2"
 
     if [ -f "$modconf" ] && grep -q '^options 8821au ' "$modconf"; then
         sed -i "s|^options 8821au .*|$opts|" "$modconf"
