@@ -165,6 +165,18 @@ sudo udevadm control --reload-rules
 
 Then reload the `8821au` module (or reboot the host) and restart the container.
 
+#### 3. Auto-Heal Watchdog for `SurpriseRemoved(True)` lockups (VM USB passthrough)
+
+When running `8821au` over VM USB passthrough (QEMU/UTM), transient USB errors can cause the driver to log `RTW: rtw_cmd_thread: DriverStopped(False) SurpriseRemoved(True)` while the USB dongle remains attached in a zombie state. You can install the included lightweight `systemd` watchdog to automatically recover the dongle (`modprobe -r` → `usbreset` → `modprobe` → `docker start`) within ~12 seconds:
+
+```bash
+chmod +x watchdog-8821au.sh install-watchdog.sh
+sudo ./install-watchdog.sh
+
+# View watchdog logs
+journalctl -u wifi-ap-watchdog -f
+```
+
 ---
 
 ## License
