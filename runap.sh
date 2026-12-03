@@ -30,11 +30,18 @@ COUNTRY_CODE="${COUNTRY_CODE:-US}" # VN cho Vietnam, US ít giới hạn hơn
 # Chế độ chạy không tương tác (1 = dùng cho Docker/automation, 0 = hỏi xác nhận)
 NON_INTERACTIVE="${NON_INTERACTIVE:-0}"
 
+# Web Monitor Dashboard
+DASHBOARD_ENABLED="${DASHBOARD_ENABLED:-1}"
+DASHBOARD_BIND="${DASHBOARD_BIND:-0.0.0.0}"
+DASHBOARD_PORT="${DASHBOARD_PORT:-8050}"
+DASHBOARD_PASSWORD="${DASHBOARD_PASSWORD:-}"
+
 # File paths
 DNSMASQ_CONF="/tmp/dnsmasq-ap.conf"
 HOSTAPD_CONF="/tmp/hostapd-ap.conf"
 DNSMASQ_PID="/tmp/dnsmasq-ap.pid"
 HOSTAPD_PID="/tmp/hostapd-ap.pid"
+MONITOR_PID="/tmp/ap-monitor.pid"
 DNSMASQ_LEASES="/var/lib/misc/dnsmasq.leases"
 
 # Colors for output
@@ -374,16 +381,31 @@ interactive_channel_selection() {
 # Xóa các rule iptables của riêng AP (An toàn cho Docker trên host)
 cleanup_iptables() {
     if [ -n "$WIFI_IFACE" ] && [ -n "$ETH_IFACE" ]; then
+        iptables -D FORWARD -i "$WIFI_IFACE" -o "$ETH_IFACE" -j AP_ACCT 2>/dev/null
+        iptables -D FORWARD -i "$ETH_IFACE" -o "$WIFI_IFACE" -j AP_ACCT 2>/dev/null
         iptables -D FORWARD -i "$WIFI_IFACE" -o "$ETH_IFACE" -j ACCEPT 2>/dev/null
         iptables -D FORWARD -i "$ETH_IFACE" -o "$WIFI_IFACE" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null
         iptables -t nat -D POSTROUTING -s "$AP_SUBNET" -o "$ETH_IFACE" -j MASQUERADE 2>/dev/null
         iptables -D INPUT -i "$WIFI_IFACE" -j ACCEPT 2>/dev/null
     fi
+    iptables -F AP_ACCT 2>/dev/null
+    iptables -X AP_ACCT 2>/dev/null
 }
 
 # Dừng các service cũ
 stop_services() {
     log_info "Dừng các tiến trình AP cũ (nếu có)..."
+
+    # Dừng Web Monitor (ap-monitor)
+    if [ -f "$MONITOR_PID" ]; then
+        local pid
+        pid=$(cat "$MONITOR_PID")
+        if kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null
+        fi
+        rm -f "$MONITOR_PID"
+    fi
+    pkill -x "ap-monitor" 2>/dev/null
 
     # Dừng hostapd theo PID file
     if [ -f "$HOSTAPD_PID" ]; then
@@ -467,12 +489,18 @@ setup_iptables() {
 
     cleanup_iptables
 
+    # Chain AP_ACCT đếm lưu lượng chính xác cho từng IP client
+    iptables -N AP_ACCT 2>/dev/null || iptables -F AP_ACCT
+
     iptables -I FORWARD 1 -i "$WIFI_IFACE" -o "$ETH_IFACE" -j ACCEPT
     iptables -I FORWARD 1 -i "$ETH_IFACE" -o "$WIFI_IFACE" -m state --state RELATED,ESTABLISHED -j ACCEPT
+    # Chèn jump vào AP_ACCT ở vị trí 1 (chạy trước ACCEPT để đếm byte chính xác)
+    iptables -I FORWARD 1 -i "$WIFI_IFACE" -o "$ETH_IFACE" -j AP_ACCT
+    iptables -I FORWARD 1 -i "$ETH_IFACE" -o "$WIFI_IFACE" -j AP_ACCT
     iptables -t nat -A POSTROUTING -s "$AP_SUBNET" -o "$ETH_IFACE" -j MASQUERADE
     iptables -I INPUT 1 -i "$WIFI_IFACE" -j ACCEPT
 
-    log_info "✓ iptables đã được cấu hình (an toàn cho Docker)"
+    log_info "✓ iptables & AP_ACCT accounting đã được cấu hình (an toàn cho Docker)"
 }
 
 # Tạo file cấu hình dnsmasq
@@ -597,6 +625,38 @@ start_hostapd() {
     return 1
 }
 
+# Khởi động Web Monitor Dashboard (ap-monitor Rust binary)
+start_monitor() {
+    if [ "$DASHBOARD_ENABLED" != "1" ]; then
+        return 0
+    fi
+    if ! command -v ap-monitor &> /dev/null; then
+        log_warn "Bỏ qua Web Monitor (không tìm thấy ap-monitor)"
+        return 0
+    fi
+
+    log_info "Khởi động Web Monitor Dashboard (http://${DASHBOARD_BIND}:${DASHBOARD_PORT})..."
+    WIFI_IFACE="$WIFI_IFACE" \
+    ETH_IFACE="$ETH_IFACE" \
+    AP_IP="$AP_IP" \
+    AP_SUBNET="$AP_SUBNET" \
+    WIFI_SSID="$WIFI_SSID" \
+    DNSMASQ_LEASES="$DNSMASQ_LEASES" \
+    DASHBOARD_BIND="$DASHBOARD_BIND" \
+    DASHBOARD_PORT="$DASHBOARD_PORT" \
+    DASHBOARD_PASSWORD="$DASHBOARD_PASSWORD" \
+        ap-monitor &
+    local mpid=$!
+    echo "$mpid" > "$MONITOR_PID"
+    sleep 1
+    if kill -0 "$mpid" 2>/dev/null; then
+        log_info "✓ Web Monitor đã khởi động (PID: $mpid)"
+    else
+        log_warn "Không thể khởi động Web Monitor"
+        rm -f "$MONITOR_PID"
+    fi
+}
+
 # Cleanup khi thoát
 cleanup() {
     echo ""
@@ -621,6 +681,9 @@ show_status() {
     echo "🌐 Gateway: $AP_IP"
     echo "📋 DHCP Range: $DHCP_START - $DHCP_END"
     echo "🌍 Country Code: $COUNTRY_CODE"
+    if [ "$DASHBOARD_ENABLED" = "1" ]; then
+        echo "📊 Dashboard: http://${DASHBOARD_BIND}:${DASHBOARD_PORT}"
+    fi
     echo ""
 
     if [ -f "$HOSTAPD_PID" ] && kill -0 "$(cat "$HOSTAPD_PID")" 2>/dev/null; then
@@ -635,9 +698,14 @@ show_status() {
         echo -e "${RED}✗${NC} dnsmasq không chạy"
     fi
 
+    if [ -f "$MONITOR_PID" ] && kill -0 "$(cat "$MONITOR_PID")" 2>/dev/null; then
+        echo -e "${GREEN}✓${NC} ap-monitor đang chạy (PID: $(cat "$MONITOR_PID"))"
+    fi
+
     echo ""
     echo "Commands:"
-    echo "  - Xem clients: cat $DNSMASQ_LEASES"
+    echo "  - Xem clients & traffic (CLI): docker exec wifi-ap ap-clients"
+    echo "  - Xem Web Dashboard: http://<host-ip>:${DASHBOARD_PORT}"
     echo "  - Dừng AP: Ctrl+C hoặc docker stop <container>"
     echo ""
 }
@@ -737,6 +805,7 @@ main() {
         exit 1
     fi
 
+    start_monitor
     show_status
 
     log_info "Access Point đang chạy... (Nhấn Ctrl+C hoặc docker stop để dừng)"

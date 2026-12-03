@@ -47,3 +47,4 @@ EOF
 systemctl daemon-reload
 systemctl enable --now wifi-ap-watchdog.service
 systemctl status wifi-ap-watchdog.service --no-pager
+

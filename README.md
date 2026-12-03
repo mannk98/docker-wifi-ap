@@ -11,6 +11,7 @@ A plug-and-play **Dockerized WiFi Access Point (`hostapd` + `dnsmasq` + `iptable
 - **Docker-safe `iptables`:** Inserts only AP-specific NAT/FORWARD rules and cleanly removes them on `docker stop`, avoiding `iptables -F` which would break other Docker containers.
 - **No Host DNS Conflicts:** Configures `dnsmasq` to bind strictly to the AP gateway IP, avoiding port `53` conflicts with `systemd-resolved` on Ubuntu/Debian hosts.
 - **Self-healing & Auto-restart:** Configured with `restart: unless-stopped` and a built-in process monitor to recover automatically across host reboots or USB dongle reconnects.
+- **Built-in Web Monitor & CLI (`ap-clients`):** Real-time Web Dashboard (default port `8050`) and terminal CLI showing connected devices, RSSI signal bars, live Upload/Download speeds, and exact per-device traffic usage via `iptables` accounting.
 
 ---
 
@@ -86,11 +87,23 @@ docker compose up -d --build
 | `DHCP_START` | `192.168.50.10` | DHCP pool start address |
 | `DHCP_END` | `192.168.50.100` | DHCP pool end address |
 | `DHCP_LEASE` | `12h` | DHCP lease duration |
+| `DASHBOARD_ENABLED` | `1` | Enable (`1`) or disable (`0`) the built-in Web Monitor Dashboard |
+| `DASHBOARD_BIND` | `0.0.0.0` | Listen address for Web Dashboard (`0.0.0.0` or specific host IP) |
+| `DASHBOARD_PORT` | `8050` | HTTP port for Web Dashboard (`http://<host-ip>:8050`) |
+| `DASHBOARD_PASSWORD` | *(empty)* | Password to protect the Web Dashboard via `/login` (`HttpOnly` session cookie); empty disables auth |
 
 ---
 
 ## Useful Commands
 
+- **Open Web Monitor Dashboard (connected devices, signal, live speed & per-device usage):**
+  Open `http://<host-ip>:8050` in your browser (JSON API at `/api/stats`).
+- **View connected devices & per-device traffic in terminal (CLI):**
+  ```bash
+  docker exec wifi-ap ap-clients
+  # Online devices only:
+  docker exec wifi-ap ap-clients --online
+  ```
 - **View Access Point logs:**
   ```bash
   docker compose logs -f

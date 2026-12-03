@@ -1,3 +1,10 @@
+FROM rust:1-slim-bookworm AS builder
+
+WORKDIR /src
+COPY monitor/Cargo.toml ./
+COPY monitor/src ./src
+RUN cargo build --release
+
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -18,9 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY runap.sh /app/runap.sh
-RUN chmod +x /app/runap.sh
+COPY --from=builder /src/target/release/ap-monitor /usr/local/bin/ap-monitor
+RUN chmod +x /app/runap.sh /usr/local/bin/ap-monitor \
+    && printf '#!/bin/sh\nexec /usr/local/bin/ap-monitor --cli "$@"\n' > /usr/local/bin/ap-clients \
+    && chmod +x /usr/local/bin/ap-clients
 
 STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["/app/runap.sh"]
-

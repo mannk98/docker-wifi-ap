@@ -9,3 +9,9 @@
 *.leases
 .DS_Store
 
+# Rust build artifacts
+monitor/target/
+
+
+__pycache__/
+*.pyc

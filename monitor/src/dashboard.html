@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WiFi AP Monitor</title>
+<style>
+:root {
+  --bg: #0f1218; --panel: #171c26; --panel2: #1e2431; --line: #283042;
+  --text: #e8edf5; --muted: #8b97ad; --green: #22c55e; --amber: #f59e0b;
+  --red: #ef4444; --blue: #3b82f6; --cyan: #06b6d4;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fa; --panel: #ffffff; --panel2: #f8fafc; --line: #e2e8f0;
+    --text: #0f172a; --muted: #64748b; --green: #16a34a; --amber: #d97706;
+    --red: #dc2626; --blue: #2563eb; --cyan: #0891b2;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding: 20px;
+}
+.wrap { max-width: 1120px; margin: 0 auto; }
+header {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px; margin-bottom: 18px;
+}
+.title { display: flex; align-items: center; gap: 10px; }
+h1 { font-size: 20px; margin: 0; letter-spacing: -0.02em; }
+.badge {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green);
+}
+.badge.warn { background: color-mix(in srgb, var(--amber) 16%, transparent); color: var(--amber); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.controls { display: flex; align-items: center; gap: 8px; }
+button {
+  font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  cursor: pointer; transition: background .15s;
+}
+button:hover { background: var(--panel2); }
+button.active { border-color: var(--blue); color: var(--blue); }
+.cards {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px; margin-bottom: 16px;
+}
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  padding: 14px 16px;
+}
+.card .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.card .val { font-size: 24px; font-weight: 700; margin-top: 4px; letter-spacing: -0.02em; }
+.card .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.panel {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  padding: 16px; margin-bottom: 16px;
+}
+.panel-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 12px;
+}
+.panel h2 { font-size: 15px; margin: 0; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; }
+svg.chart { width: 100%; height: 150px; display: block; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+.dev-name { font-weight: 600; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.muted { color: var(--muted); }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
+}
+.pill.on { color: var(--green); }
+.pill.off { color: var(--muted); }
+.sig-wrap { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-right: 6px; vertical-align: middle; }
+.sig-bar { width: 3px; border-radius: 1px; background: var(--line); }
+.sig-bar.lit.good { background: var(--green); }
+.sig-bar.lit.fair { background: var(--amber); }
+.sig-bar.lit.weak { background: var(--red); }
+.bar-bg { width: 100px; height: 6px; background: var(--line); border-radius: 999px; overflow: hidden; margin-top: 4px; }
+.bar-fill { height: 100%; background: linear-gradient(90deg, var(--blue), var(--cyan)); border-radius: 999px; }
+.down { color: var(--blue); font-weight: 600; }
+.up { color: var(--green); font-weight: 600; }
+.empty { text-align: center; padding: 28px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title">
+      <h1 id="ssid-title">WiFi Access Point</h1>
+      <span id="ap-badge" class="badge"><span class="dot"></span><span id="ap-state">Loading...</span></span>
+    </div>
+    <div class="controls">
+      <button id="btn-online" onclick="toggleOnlineOnly()">Online only</button>
+      <button id="btn-pause" onclick="togglePause()">Pause</button>
+      <button onclick="resetStats()">Reset Counters</button>
+      <button id="btn-logout" onclick="logout()" style="display:none">Logout</button>
+    </div>
+  </header>
+
+  <div class="cards">
+    <div class="card">
+      <div class="label">Connected Devices</div>
+      <div class="val" id="k-online">-</div>
+      <div class="sub" id="k-total">-</div>
+    </div>
+    <div class="card">
+      <div class="label">Live Throughput</div>
+      <div class="val"><span class="down" id="k-down-spd">-</span></div>
+      <div class="sub">Upload: <span class="up" id="k-up-spd">-</span></div>
+    </div>
+    <div class="card">
+      <div class="label">Total Traffic (Tracked)</div>
+      <div class="val" id="k-tot-traffic">-</div>
+      <div class="sub" id="k-tot-split">-</div>
+    </div>
+    <div class="card">
+      <div class="label">Radio &amp; Outbound</div>
+      <div class="val" style="font-size:17px" id="k-radio">-</div>
+      <div class="sub" id="k-outbound">-</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Live Traffic (Last 2 min)</h2>
+      <div class="legend">
+        <span><i class="swatch" style="background:var(--blue)"></i>Download</span>
+        <span><i class="swatch" style="background:var(--green)"></i>Upload</span>
+        <span id="chart-peak" class="mono"></span>
+      </div>
+    </div>
+    <svg id="chart" class="chart" viewBox="0 0 800 150" preserveAspectRatio="none"></svg>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Devices</h2>
+      <span class="muted mono" id="last-updated"></span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Status</th>
+            <th>Device / MAC</th>
+            <th>IP Address</th>
+            <th>Signal</th>
+            <th>Live Speed</th>
+            <th>Download</th>
+            <th>Upload</th>
+            <th>Total Usage</th>
+          </tr>
+        </thead>
+        <tbody id="tbody">
+          <tr><td colspan="8" class="empty">Loading devices...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+let onlineOnly = false;
+let paused = false;
+
+function fmtBytes(b) {
+  if (!b || b < 0) return "0 B";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return (i === 0 ? Math.round(b) : b.toFixed(b < 10 ? 2 : 1)) + " " + u[i];
+}
+function fmtRate(b) { return fmtBytes(b) + "/s"; }
+function fmtIdle(ms) {
+  if (ms === null || ms === undefined) return "";
+  if (ms < 1000) return ms + " ms";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + " s";
+  return Math.floor(s / 60) + "m " + (s % 60) + "s";
+}
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return (d ? d + "d " : "") + (h ? h + "h " : "") + m + "m";
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function signalBars(dbm) {
+  if (dbm === null || dbm === undefined) return '<span class="muted">-</span>';
+  const lvl = dbm >= -55 ? 4 : dbm >= -67 ? 3 : dbm >= -78 ? 2 : 1;
+  const cls = lvl >= 3 ? "good" : lvl === 2 ? "fair" : "weak";
+  const heights = [4, 7, 10, 12];
+  const bars = heights.map((h, i) =>
+    `<i class="sig-bar ${i < lvl ? "lit " + cls : ""}" style="height:${h}px"></i>`
+  ).join("");
+  return `<span class="sig-wrap">${bars}</span><span class="mono">${dbm} dBm</span>`;
+}
+function drawChart(hist) {
+  const svg = document.getElementById("chart");
+  const W = 800, H = 150, pad = 8;
+  if (!hist || hist.length < 2) { svg.innerHTML = ""; return; }
+  let maxV = 10240;
+  for (const h of hist) maxV = Math.max(maxV, h.down_bps, h.up_bps);
+  document.getElementById("chart-peak").textContent = "Peak: " + fmtRate(maxV);
+  const stepX = W / (Math.max(hist.length - 1, 1));
+  const y = v => H - pad - ((v / maxV) * (H - pad * 2));
+  const pts = key => hist.map((h, i) => `${(i * stepX).toFixed(1)},${y(h[key]).toFixed(1)}`).join(" ");
+  const area = key => `0,${H} ${pts(key)} ${W},${H}`;
+  svg.innerHTML = `
+    <line x1="0" y1="${H/2}" x2="${W}" y2="${H/2}" stroke="var(--line)" stroke-dasharray="4 4"/>
+    <polygon points="${area('down_bps')}" fill="var(--blue)" opacity="0.14"/>
+    <polyline points="${pts('down_bps')}" fill="none" stroke="var(--blue)" stroke-width="2"/>
+    <polygon points="${area('up_bps')}" fill="var(--green)" opacity="0.12"/>
+    <polyline points="${pts('up_bps')}" fill="none" stroke="var(--green)" stroke-width="2"/>
+  `;
+}
+function render(data) {
+  const ap = data.ap, s = data.summary;
+  document.getElementById("btn-logout").style.display = data.auth_enabled ? "" : "none";
+  document.getElementById("ssid-title").textContent = "WiFi AP · " + (ap.ssid || ap.wifi_iface);
+  const badge = document.getElementById("ap-badge");
+  const isUp = ap.type === "AP";
+  badge.className = "badge" + (isUp ? "" : " warn");
+  document.getElementById("ap-state").textContent = isUp ? "Broadcasting · " + fmtUptime(ap.uptime_sec) : "Initializing";
+
+  document.getElementById("k-online").textContent = s.online_devices;
+  document.getElementById("k-total").textContent = `${s.total_devices} known in DHCP/ARP`;
+  document.getElementById("k-down-spd").textContent = "↓ " + fmtRate(s.down_bps);
+  document.getElementById("k-up-spd").textContent = "↑ " + fmtRate(s.up_bps);
+
+  const tot = s.acct_down_bytes + s.acct_up_bytes;
+  document.getElementById("k-tot-traffic").textContent = fmtBytes(tot);
+  document.getElementById("k-tot-split").textContent = `↓ ${fmtBytes(s.acct_down_bytes)} · ↑ ${fmtBytes(s.acct_up_bytes)}`;
+
+  document.getElementById("k-radio").textContent = [ap.channel, ap.width].filter(Boolean).join(" · ") || ap.wifi_iface;
+  document.getElementById("k-outbound").textContent = `${ap.wifi_iface} → ${ap.eth_iface} (${ap.outbound_up ? "UP" : "DOWN"}) · ${ap.txpower || ""}`;
+
+  drawChart(data.history);
+
+  const devs = onlineOnly ? data.devices.filter(d => d.online) : data.devices;
+  const maxTot = Math.max(1, ...devs.map(d => d.total_bytes));
+  const tbody = document.getElementById("tbody");
+  if (!devs.length) {
+    tbody.innerHTML = '<tr><td colspan="8" class="empty">No devices matching filter.</td></tr>';
+  } else {
+    tbody.innerHTML = devs.map(d => {
+      const pct = Math.min(100, Math.round((d.total_bytes / maxTot) * 100));
+      return `<tr>
+        <td><span class="pill ${d.online ? "on" : "off"}"><span class="dot"></span>${d.online ? "Online" : "Offline"}</span></td>
+        <td><div class="dev-name">${esc(d.hostname)}</div><div class="mono muted">${esc(d.mac)}</div></td>
+        <td class="mono">${esc(d.ip)}</td>
+        <td>${signalBars(d.signal_dbm)}${d.online ? `<div class="mono muted">idle ${fmtIdle(d.inactive_ms)}</div>` : ""}</td>
+        <td class="mono"><span class="down">↓ ${fmtRate(d.down_bps)}</span><br><span class="up">↑ ${fmtRate(d.up_bps)}</span></td>
+        <td class="mono">${fmtBytes(d.down_bytes)}</td>
+        <td class="mono">${fmtBytes(d.up_bytes)}</td>
+        <td class="mono"><strong>${fmtBytes(d.total_bytes)}</strong><div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div></td>
+      </tr>`;
+    }).join("");
+  }
+  document.getElementById("last-updated").textContent = "Updated " + new Date(data.timestamp * 1000).toLocaleTimeString();
+}
+function toggleOnlineOnly() {
+  onlineOnly = !onlineOnly;
+  document.getElementById("btn-online").classList.toggle("active", onlineOnly);
+  poll();
+}
+function togglePause() {
+  paused = !paused;
+  const b = document.getElementById("btn-pause");
+  b.textContent = paused ? "Resume" : "Pause";
+  b.classList.toggle("active", paused);
+}
+async function resetStats() {
+  if (!confirm("Reset all per-device traffic counters to 0?")) return;
+  const res = await fetch("/api/reset", { method: "POST" });
+  if (res.status === 401) { location.href = "/login"; return; }
+  poll();
+}
+async function logout() {
+  await fetch("/api/logout", { method: "POST" }).catch(() => {});
+  location.href = "/login";
+}
+async function poll() {
+  if (paused) return;
+  try {
+    const res = await fetch("/api/stats", { cache: "no-store" });
+    if (res.status === 401) { location.href = "/login"; return; }
+    if (res.ok) render(await res.json());
+  } catch (e) {}
+}
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
+

@@ -1,0 +1,8 @@
+.git
+.env
+monitor/target
+*.pid
+*.log
+*.leases
+.DS_Store
+
